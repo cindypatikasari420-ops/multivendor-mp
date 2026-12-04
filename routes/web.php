@@ -203,6 +203,11 @@ Route::middleware('auth')->group(function () {
         'checkStatus'
     ])->name('orders.payment-status');
 
+    Route::get('/orders/{order}/sync-payment-status', [
+        CheckoutController::class,
+        'syncPaymentStatus'
+    ])->name('orders.sync-payment-status');
+
     Route::delete('/orders/{order}/cancel', [
         CheckoutController::class,
         'cancelAbandoned'

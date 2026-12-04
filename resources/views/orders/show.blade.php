@@ -191,3 +191,29 @@
         </div>
     </div>
 </x-app-layout>
+
+@if ($order->payment_method === 'midtrans' && in_array($order->payment_status, ['unpaid', 'pending'], true))
+    <script>
+        document.addEventListener('DOMContentLoaded', async function () {
+            try {
+                const response = await fetch(@json(route('orders.sync-payment-status', $order)), {
+                    headers: {
+                        'Accept': 'application/json'
+                    }
+                });
+
+                if (!response.ok) {
+                    throw new Error('Pemeriksaan status Midtrans gagal: HTTP ' + response.status);
+                }
+
+                const data = await response.json();
+
+                if (data.payment_status === 'paid') {
+                    window.location.reload();
+                }
+            } catch (error) {
+                console.error('Gagal menyinkronkan status pembayaran:', error);
+            }
+        });
+    </script>
+@endif

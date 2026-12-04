@@ -339,6 +339,10 @@
                     route('orders.payment-status', $order)
                 );
 
+                const syncStatusUrl = @json(
+                    route('orders.sync-payment-status', $order)
+                );
+
                 let checkingStatus = false;
 
                 async function checkPaymentStatus() {
@@ -380,9 +384,47 @@
 
                 }
 
+                async function syncWithMidtrans() {
+
+                    try {
+
+                        const response = await fetch(syncStatusUrl, {
+                            headers: {
+                                'Accept': 'application/json'
+                            }
+                        });
+
+                        if (!response.ok) {
+                            throw new Error(
+                                'Pemeriksaan status Midtrans gagal: HTTP ' +
+                                response.status
+                            );
+                        }
+
+                        const data = await response.json();
+
+                        if (data.payment_status === 'paid') {
+                            window.location.href = data.redirect_url;
+                        } else if (['failed', 'deny', 'cancel', 'expire'].includes(data.payment_status)) {
+                            window.location.reload();
+                        }
+
+                    } catch (error) {
+
+                        console.error(
+                            'Gagal menyinkronkan status pembayaran:',
+                            error
+                        );
+
+                    }
+
+                }
+
                 // Pemeriksaan status otomatis.
 
                 setInterval(checkPaymentStatus, 4000);
+
+                syncWithMidtrans();
 
                 // Tombol pembayaran.
 
@@ -398,7 +440,7 @@
 
                             onSuccess: function (result) {
 
-                                checkPaymentStatus();
+                                syncWithMidtrans();
 
                                 payButton.innerText =
                                     'Pembayaran Berhasil Diproses';
@@ -412,7 +454,7 @@
                                 payButton.innerText =
                                     '💳 LANJUTKAN PEMBAYARAN';
 
-                                checkPaymentStatus();
+                                syncWithMidtrans();
 
                                 alert(
                                     'Pembayaran sedang menunggu penyelesaian.'
@@ -431,6 +473,8 @@
                                     'Pembayaran gagal diproses. Silakan coba kembali.'
                                 );
 
+                                syncWithMidtrans();
+
                             },
 
                             onClose: function () {
@@ -440,7 +484,7 @@
                                 payButton.innerText =
                                     '💳 BAYAR SEKARANG';
 
-                                checkPaymentStatus();
+                                syncWithMidtrans();
 
                             }
 

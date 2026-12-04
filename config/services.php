@@ -86,6 +86,11 @@ return [
             ? 'https://app.midtrans.com'
             : 'https://app.sandbox.midtrans.com',
 
+        // Core API URL untuk mengambil status transaksi
+        'status_api_url' => env('MIDTRANS_IS_PRODUCTION', false)
+            ? 'https://api.midtrans.com/v2'
+            : 'https://api.sandbox.midtrans.com/v2',
+
     ],
 
 ];

@@ -8,6 +8,7 @@ use App\Models\Product;
 use App\Models\ProductVariant;
 use App\Models\Shop;
 use App\Models\ShopOrder;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -640,7 +641,7 @@ class CheckoutController extends Controller
 
                     'id' => (string) $item->product_id,
 
-                    'price' => (int) round($item->price),
+                    'price' => (int) round((float) $item->price),
 
                     'quantity' => (int) $item->quantity,
 
@@ -657,7 +658,7 @@ class CheckoutController extends Controller
                 'id' => 'SHIPPING-' . $shopOrder->id,
 
                 'price' => (int) round(
-                    $shopOrder->shipping_cost
+                    (float) $shopOrder->shipping_cost
                 ),
 
                 'quantity' => 1,
@@ -679,7 +680,7 @@ class CheckoutController extends Controller
         );
 
         if (
-            $itemTotal !== (int) round($order->grand_total)
+            $itemTotal !== (int) round((float) $order->grand_total)
         ) {
 
             throw new \RuntimeException(
@@ -700,7 +701,7 @@ class CheckoutController extends Controller
                 'order_id' => $order->invoice_number,
 
                 'gross_amount' => (int) round(
-                    $order->grand_total
+                    (float) $order->grand_total
                 ),
 
             ],
@@ -888,6 +889,104 @@ class CheckoutController extends Controller
 
     /*
     |--------------------------------------------------------------------------
+    | SINKRONISASI STATUS LANGSUNG DARI MIDTRANS
+    |--------------------------------------------------------------------------
+    */
+
+    public function syncPaymentStatus(Order $order)
+    {
+        abort_if(
+            $order->user_id !== Auth::id(),
+            403
+        );
+
+        $order->refresh();
+
+        if (
+            $order->payment_method !== 'midtrans' ||
+            in_array($order->payment_status, ['paid', 'refunded'], true)
+        ) {
+            return response()->json([
+                'payment_status' => $order->payment_status,
+                'redirect_url' => route('orders.show', $order),
+            ]);
+        }
+
+        $serverKey = config('services.midtrans.server_key');
+        $statusApiUrl = rtrim(
+            (string) config('services.midtrans.status_api_url'),
+            '/'
+        );
+
+        if (blank($serverKey) || blank($statusApiUrl)) {
+            return response()->json([
+                'message' => 'Konfigurasi Midtrans untuk pemeriksaan status belum lengkap.',
+            ], 500);
+        }
+
+        try {
+            $response = Http::withBasicAuth($serverKey, '')
+                ->acceptJson()
+                ->timeout(15)
+                ->get(
+                    $statusApiUrl . '/' .
+                    rawurlencode($order->invoice_number) .
+                    '/status'
+                );
+        } catch (ConnectionException $exception) {
+            report($exception);
+
+            return response()->json([
+                'message' => 'Tidak dapat terhubung ke API status Midtrans.',
+            ], 502);
+        }
+
+        if (!$response->successful()) {
+            report(new \RuntimeException(
+                'Midtrans status API returned HTTP ' . $response->status()
+            ));
+
+            return response()->json([
+                'message' => 'Midtrans belum dapat memberikan status transaksi.',
+            ], 502);
+        }
+
+        $data = $response->json();
+        $transactionStatus = $data['transaction_status'] ?? null;
+        $reportedOrderId = $data['order_id'] ?? null;
+        $grossAmount = $data['gross_amount'] ?? null;
+
+        if (
+            $reportedOrderId !== $order->invoice_number ||
+            !is_numeric($grossAmount) ||
+            abs((float) $grossAmount - (float) $order->grand_total) > 0.01 ||
+            blank($transactionStatus)
+        ) {
+            report(new \RuntimeException(
+                'Midtrans status response did not match the requested order.'
+            ));
+
+            return response()->json([
+                'message' => 'Data status transaksi dari Midtrans tidak cocok dengan pesanan.',
+            ], 502);
+        }
+
+        $this->applyMidtransTransactionStatus(
+            $order,
+            $transactionStatus,
+            $data['fraud_status'] ?? null
+        );
+
+        $order->refresh();
+
+        return response()->json([
+            'payment_status' => $order->payment_status,
+            'redirect_url' => route('orders.show', $order),
+        ]);
+    }
+
+    /*
+    |--------------------------------------------------------------------------
     | WEBHOOK MIDTRANS
     |--------------------------------------------------------------------------
     */
@@ -1016,49 +1115,47 @@ class CheckoutController extends Controller
             ], 400);
         }
 
-        /*
-        |--------------------------------------------------------------------------
-        | PERBARUI STATUS SECARA ATOMIK
-        |--------------------------------------------------------------------------
-        */
+        $this->applyMidtransTransactionStatus(
+            $order,
+            $transactionStatus,
+            $fraudStatus
+        );
 
+        return response()->json([
+            'message' => 'Notifikasi pembayaran berhasil diproses.',
+        ]);
+    }
+
+    private function applyMidtransTransactionStatus(
+        Order $order,
+        string $transactionStatus,
+        ?string $fraudStatus
+    ): void {
         DB::transaction(function () use (
             $order,
             $transactionStatus,
             $fraudStatus
-        ) {
-
-            $lockedOrder = Order::whereKey(
-                $order->id
-            )
+        ): void {
+            $lockedOrder = Order::whereKey($order->id)
                 ->lockForUpdate()
                 ->firstOrFail();
 
-            /*
-            |--------------------------------------------------------------------------
-            | CEGAH STATUS LUNAS BERUBAH KEMBALI
-            |--------------------------------------------------------------------------
-            */
+            if (in_array($transactionStatus, ['refund', 'partial_refund'], true)) {
+                $lockedOrder->update([
+                    'payment_status' => 'refunded',
+                ]);
 
-            if ($lockedOrder->payment_status === 'paid') {
                 return;
             }
 
-            /*
-            |--------------------------------------------------------------------------
-            | PEMBAYARAN BERHASIL
-            |--------------------------------------------------------------------------
-            */
+            if (in_array($lockedOrder->payment_status, ['paid', 'refunded'], true)) {
+                return;
+            }
 
-            $isSuccessful =
-                $transactionStatus === 'settlement' ||
-                (
-                    $transactionStatus === 'capture' &&
-                    $fraudStatus === 'accept'
-                );
+            $isSuccessful = $transactionStatus === 'settlement' ||
+                ($transactionStatus === 'capture' && $fraudStatus === 'accept');
 
             if ($isSuccessful) {
-
                 $lockedOrder->update([
                     'payment_status' => 'paid',
                 ]);
@@ -1072,14 +1169,7 @@ class CheckoutController extends Controller
                 return;
             }
 
-            /*
-            |--------------------------------------------------------------------------
-            | PEMBAYARAN TERTUNDA
-            |--------------------------------------------------------------------------
-            */
-
             if ($transactionStatus === 'pending') {
-
                 $lockedOrder->update([
                     'payment_status' => 'pending',
                 ]);
@@ -1087,63 +1177,22 @@ class CheckoutController extends Controller
                 return;
             }
 
-            /*
-            |--------------------------------------------------------------------------
-            | PEMBAYARAN GAGAL ATAU KEDALUWARSA
-            |--------------------------------------------------------------------------
-            */
-
-            $failedStatuses = [
-                'deny',
-                'cancel',
-                'expire',
-                'failure',
-            ];
-
             if (in_array(
                 $transactionStatus,
-                $failedStatuses,
+                ['deny', 'cancel', 'expire', 'failure'],
                 true
             )) {
-
                 $lockedOrder->update([
-
-                    'payment_status' => 'failed',
-
+                    'payment_status' => $transactionStatus === 'failure'
+                        ? 'failed'
+                        : $transactionStatus,
                     'snap_token' => null,
-
                     'payment_deeplink' => null,
-
                     'payment_va_number' => null,
-
                     'payment_qr_url' => null,
-
-                ]);
-
-                return;
-            }
-
-            /*
-            |--------------------------------------------------------------------------
-            | STATUS LAINNYA
-            |--------------------------------------------------------------------------
-            */
-
-            if (in_array(
-                $transactionStatus,
-                ['refund', 'partial_refund'],
-                true
-            )) {
-
-                $lockedOrder->update([
-                    'payment_status' => 'refunded',
                 ]);
             }
         });
-
-        return response()->json([
-            'message' => 'Notifikasi pembayaran berhasil diproses.',
-        ]);
     }
 
     /*

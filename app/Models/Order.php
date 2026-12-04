@@ -8,6 +8,37 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasManyThrough;
 
+/**
+ * @property int $id
+ * @property int $user_id
+ * @property string $invoice_number
+ * @property string $recipient_name
+ * @property string $recipient_phone
+ * @property string|null $shipping_province
+ * @property string $shipping_city
+ * @property string|null $shipping_district
+ * @property string|null $shipping_village
+ * @property string|null $shipping_postal_code
+ * @property string $shipping_address
+ * @property string|null $latitude
+ * @property string|null $longitude
+ * @property string $total_price
+ * @property string $shipping_cost
+ * @property string $grand_total
+ * @property string $payment_method
+ * @property string|null $payment_channel
+ * @property string|null $payment_va_number
+ * @property string|null $payment_deeplink
+ * @property string|null $payment_qr_url
+ * @property string|null $snap_token
+ * @property string $payment_status
+ * @property \Illuminate\Support\Carbon|null $created_at
+ * @property \Illuminate\Support\Carbon|null $updated_at
+ * @property-read string $payment_method_label
+ * @property-read string $payment_status_label
+ * @property-read int $total_items
+ * @property-read int $total_shops
+ */
 class Order extends Model
 {
     use HasFactory;

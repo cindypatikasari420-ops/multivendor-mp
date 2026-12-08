@@ -5,9 +5,11 @@ namespace App\Http\Controllers;
 use App\Models\Cart;
 use App\Models\Product;
 use App\Models\ProductVariant;
+use App\Models\Voucher;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\View\View;
 
 class CartController extends Controller
@@ -30,11 +32,83 @@ class CartController extends Controller
             return $item->unit_price * $item->quantity;
         });
 
+        $estimatedShipping = $groupedCarts->count() * 15000;
+        $availableVouchers = collect();
+        $appliedVoucher = null;
+        $discountAmount = 0;
+
+        if (Schema::hasTable('vouchers')) {
+            $availableVouchers = Voucher::active()
+                ->orderBy('min_purchase')
+                ->get();
+
+            $voucherCode = session('cart_voucher_code');
+            if ($voucherCode) {
+                $candidate = Voucher::active()
+                    ->where('code', $voucherCode)
+                    ->first();
+
+                if ($candidate && $candidate->isAvailableFor((int) $totalPrice)) {
+                    $appliedVoucher = $candidate;
+                    $discountAmount = $candidate->calculateDiscount((int) $totalPrice, (int) $estimatedShipping);
+                } else {
+                    session()->forget('cart_voucher_code');
+                }
+            }
+        }
+
         return view('cart.index', compact(
             'groupedCarts',
             'totalPrice',
-            'cartItems'
+            'cartItems',
+            'estimatedShipping',
+            'availableVouchers',
+            'appliedVoucher',
+            'discountAmount'
         ));
+    }
+
+    public function applyVoucher(Request $request): RedirectResponse
+    {
+        $validated = $request->validate([
+            'voucher_code' => ['required', 'string', 'max:50'],
+        ], [
+            'voucher_code.required' => 'Masukkan atau pilih kode voucher terlebih dahulu.',
+        ]);
+
+        $code = strtoupper(trim($validated['voucher_code']));
+
+        $voucher = Voucher::active()
+            ->where('code', $code)
+            ->first();
+
+        if (!$voucher) {
+            return back()->with('error', 'Kode voucher tidak ditemukan atau sudah tidak berlaku.');
+        }
+
+        $cartItems = Cart::with(['product', 'variant'])
+            ->where('user_id', Auth::id())
+            ->get();
+
+        $subtotal = (int) $cartItems->sum(fn ($item) => $item->unit_price * $item->quantity);
+
+        if (!$voucher->isAvailableFor($subtotal)) {
+            return back()->with(
+                'error',
+                'Minimal belanja untuk voucher ' . $voucher->code . ' adalah Rp' . number_format($voucher->min_purchase, 0, ',', '.') . '.'
+            );
+        }
+
+        session(['cart_voucher_code' => $voucher->code]);
+
+        return back()->with('success', 'Voucher ' . $voucher->code . ' berhasil dipasang.');
+    }
+
+    public function removeVoucher(): RedirectResponse
+    {
+        session()->forget('cart_voucher_code');
+
+        return back()->with('success', 'Voucher dihapus dari keranjang.');
     }
 
     public function store(
@@ -140,6 +214,15 @@ class CartController extends Controller
                 'product_variant_id' => $variant?->id,
                 'quantity' => $validated['quantity'],
             ]);
+        }
+
+        if ($request->boolean('buy_now')) {
+            return redirect()
+                ->route('checkout.index')
+                ->with(
+                    'success',
+                    'Produk ditambahkan. Silakan selesaikan checkout.'
+                );
         }
 
         return redirect()

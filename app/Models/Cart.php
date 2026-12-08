@@ -33,7 +33,14 @@ class Cart extends Model
 
     public function getUnitPriceAttribute(): int
     {
-        return $this->variant ? (int) $this->variant->price : (int) $this->product->price;
+        return $this->quotedUnitPrice ?? $this->product->salePrice($this->variant?->price);
+    }
+
+    private ?int $quotedUnitPrice = null;
+
+    public function freezeUnitPrice(int $price): void
+    {
+        $this->quotedUnitPrice = $price;
     }
 
     public function getAvailableStockAttribute(): int

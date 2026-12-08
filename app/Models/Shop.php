@@ -23,7 +23,17 @@ class Shop extends Model
         'bri',
         'bni',
         'qris',
+        'credit_card',
         'cod',
+    ];
+
+    public const PAYOUT_CHANNELS = [
+        'dana',
+        'gopay',
+        'ovo',
+        'bca',
+        'bri',
+        'bni',
     ];
 
     protected $fillable = [
@@ -39,12 +49,25 @@ class Shop extends Model
         'status',
         'payment_channels',
         'payout_accounts',
+        'ktp_photo_path',
+        'business_doc_path',
+        'primary_category_id',
+        'verification_note',
+        'verified_at',
+        'balance',
+        'opening_hours',
+        'shipping_services',
+        'is_open',
     ];
 
     protected $casts = [
         'payment_channels' => 'array',
         'payout_accounts' => 'encrypted:array',
+        'shipping_services' => 'array',
         'suspended_at' => 'datetime',
+        'verified_at' => 'datetime',
+        'balance' => 'integer',
+        'is_open' => 'boolean',
     ];
 
     protected $hidden = [
@@ -181,6 +204,50 @@ class Shop extends Model
         return $this->hasMany(
             ShopOrder::class,
             'shop_id'
+        );
+    }
+
+    public function primaryCategory()
+    {
+        return $this->belongsTo(
+            Category::class,
+            'primary_category_id'
+        );
+    }
+
+    public function payoutRequests()
+    {
+        return $this->hasMany(
+            PayoutRequest::class,
+            'shop_id'
+        );
+    }
+
+    public function shopPromotions()
+    {
+        return $this->hasMany(
+            ShopPromotion::class,
+            'shop_id'
+        );
+    }
+
+    public function joinedFlashSales()
+    {
+        return $this->belongsToMany(
+            Promotion::class,
+            'flash_sale_shops',
+            'shop_id',
+            'promotion_id'
+        )->withPivot('status')->withTimestamps();
+    }
+
+    public function reviews()
+    {
+        return $this->hasManyThrough(
+            Review::class,
+            Product::class,
+            'shop_id',
+            'product_id'
         );
     }
 }

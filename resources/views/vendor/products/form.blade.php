@@ -395,11 +395,11 @@
 
 
                         <div>
-                            <label for="description" class="fp-label">Deskripsi Produk</label>
+                            <label for="description" class="fp-label">Deskripsi Produk *</label>
 
                             <textarea
                                 id="description"
-                                name="description"
+                                name="description" required
                                 rows="5"
                                 placeholder="Ceritakan rasa, bahan, porsi, dan keunggulan menu kulinermu..."
                                 class="fp-input"
@@ -896,7 +896,7 @@
                                                     @click="toggleRemoveImage(photo.id)"
                                                     :title="removedImages.includes(Number(photo.id)) ? 'Batalkan penghapusan' : 'Hapus foto'"
                                                 >
-                                                    <span x-text="removedImages.includes(Number(photo.id)) ? '↶' : '×'"></span>
+                                                    <span x-text="removedImages.includes(Number(photo.id)) ? 'â†¶' : 'Ã—'"></span>
                                                 </button>
 
                                                 <p
@@ -945,7 +945,7 @@
                                                 @click="removeNewImage(index)"
                                                 title="Hapus foto"
                                             >
-                                                ×
+                                                Ã—
                                             </button>
 
                                             <p class="text-xs text-center mt-2 font-bold">

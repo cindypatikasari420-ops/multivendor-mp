@@ -142,7 +142,7 @@ class ProductController extends Controller
             ],
 
             'description' => [
-                'nullable',
+                'required',
                 'string',
             ],
 

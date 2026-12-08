@@ -116,6 +116,10 @@
 
                                 @endif
 
+                                @if ($shopOrder->order->isPaid() && !$shopOrder->order->isCod())
+                                    <span class="px-2.5 py-0.5 text-xs font-bold rounded-full bg-green-100 text-green-800">Pembayaran tercatat lunas</span>
+                                @endif
+
                                 {{-- STATUS PESANAN --}}
 
                                 @if ($shopOrder->status === 'pending_payment')
@@ -142,7 +146,7 @@
 
                                     </span>
 
-                                @elseif ($shopOrder->status === 'completed')
+                                @elseif (in_array($shopOrder->status, ['delivered', 'completed'], true))
 
                                     <span class="px-2.5 py-0.5 text-xs font-bold rounded-full bg-emerald-100 text-emerald-800">
 
@@ -331,7 +335,7 @@
 
                         </form>
 
-                    @elseif (in_array($shopOrder->status, ['shipped', 'completed']))
+                    @elseif (in_array($shopOrder->status, ['shipped', 'delivered', 'completed'], true))
 
                         <div class="pt-3 border-t text-xs font-semibold text-emerald-700">
 

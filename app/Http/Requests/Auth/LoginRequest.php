@@ -6,6 +6,7 @@ use Illuminate\Auth\Events\Lockout;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -30,6 +31,7 @@ class LoginRequest extends FormRequest
         return [
             'email' => ['required', 'string', 'email'],
             'password' => ['required', 'string'],
+            'login_intent' => ['nullable', 'string', 'in:customer,vendor'],
         ];
     }
 
@@ -44,13 +46,28 @@ class LoginRequest extends FormRequest
 
         if (! Auth::attempt($this->only('email', 'password'), $this->boolean('remember'))) {
             RateLimiter::hit($this->throttleKey());
+            RateLimiter::hit($this->ipThrottleKey());
+
+            Log::warning('Login gagal.', [
+                'email' => Str::lower($this->string('email')->toString()),
+                'ip' => $this->ip(),
+            ]);
 
             throw ValidationException::withMessages([
                 'email' => trans('auth.failed'),
             ]);
         }
 
+        if (Auth::user()?->is_blocked) {
+            Auth::logout();
+
+            throw ValidationException::withMessages([
+                'email' => 'Akun Anda sedang diblokir oleh administrator.',
+            ]);
+        }
+
         RateLimiter::clear($this->throttleKey());
+        RateLimiter::clear($this->ipThrottleKey());
     }
 
     /**
@@ -60,13 +77,21 @@ class LoginRequest extends FormRequest
      */
     public function ensureIsNotRateLimited(): void
     {
-        if (! RateLimiter::tooManyAttempts($this->throttleKey(), 5)) {
+        $limitedKey = null;
+
+        if (RateLimiter::tooManyAttempts($this->throttleKey(), 5)) {
+            $limitedKey = $this->throttleKey();
+        } elseif (RateLimiter::tooManyAttempts($this->ipThrottleKey(), 10)) {
+            $limitedKey = $this->ipThrottleKey();
+        }
+
+        if ($limitedKey === null) {
             return;
         }
 
         event(new Lockout($this));
 
-        $seconds = RateLimiter::availableIn($this->throttleKey());
+        $seconds = RateLimiter::availableIn($limitedKey);
 
         throw ValidationException::withMessages([
             'email' => trans('auth.throttle', [
@@ -81,6 +106,14 @@ class LoginRequest extends FormRequest
      */
     public function throttleKey(): string
     {
-        return Str::transliterate(Str::lower($this->string('email')).'|'.$this->ip());
+        return Str::transliterate('login:email|'.Str::lower($this->string('email')).'|'.$this->ip());
+    }
+
+    /**
+     * Get the per-IP rate limiting throttle key.
+     */
+    public function ipThrottleKey(): string
+    {
+        return 'login:ip|'.$this->ip();
     }
 }
